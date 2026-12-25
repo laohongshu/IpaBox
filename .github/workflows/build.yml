@@ -13,11 +13,17 @@ permissions:
 
 jobs:
   daemon:
-    runs-on: macos-latest
+    # scripts/build-daemon.sh has a Linux/NDK fallback (clang + ld64.lld with
+    # the stub .tbd files), so no macOS runner is needed. macos-latest jobs
+    # were repeatedly cancelled after ~15 min in queue for capacity reasons.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build guest ipabox-daemon (arm64e)
-        run: bash scripts/build-daemon.sh
+      - name: Setup Android NDK r29
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" >/dev/null
+      - name: Build guest ipabox-daemon (arm64e, via NDK)
+        run: ANDROID_NDK="$ANDROID_HOME/ndk/29.0.14206865" bash scripts/build-daemon.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ipabox-daemon
