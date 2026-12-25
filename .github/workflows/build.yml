@@ -92,7 +92,9 @@ jobs:
           echo "f0f6d39d42be77f3ad2eda752f461b6ad981ba82f1b0ff3d57341e6a3ff66462  $apk" | sha256sum --check
           # The release also contains app-owned assets and generated ART profiles.
           zip -qd "$apk" assets/dev-console.html 'assets/dexopt/*' assets/tools/ipabox-dev assets/daemon/ipabox-daemon
-          if [ "${{ github.ref_type }}" = "tag" ]; then
+          # Pushes (main and v* tags) publish to Releases, so build a release
+          # APK; PRs and manual dispatches only need a debug build for checks.
+          if [ "${{ github.event_name }}" = "push" ]; then
             gradle :app:assembleRelease "-Pipabox.upstreamApk=$apk"
           else
             gradle :app:assembleDebug "-Pipabox.upstreamApk=$apk"
@@ -100,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ipabox-apk
-          path: ${{ github.ref_type == 'tag' && 'app/build/outputs/apk/release/*.apk' || 'app/build/outputs/apk/debug/*.apk' }}
+          path: ${{ github.event_name == 'push' && 'app/build/outputs/apk/release/*.apk' || 'app/build/outputs/apk/debug/*.apk' }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -109,7 +111,10 @@ jobs:
 
   release:
     needs: native-and-check
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Every push publishes: v* tags get their own versioned Release, while
+    # main updates the single moving `latest` Release (same-named asset is
+    # replaced, so the latest build stays one click away).
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -120,10 +125,15 @@ jobs:
           path: release-assets
       - name: Rename APK for this release
         run: |
-          mv release-assets/*.apk "release-assets/IpaBox-${{ github.ref_name }}-release.apk"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            mv release-assets/*.apk "release-assets/IpaBox-${{ github.ref_name }}-release.apk"
+          else
+            mv release-assets/*.apk "release-assets/IpaBox-latest-release.apk"
+          fi
           ls -lh release-assets
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
           files: release-assets/*.apk
           fail_on_unmatched_files: true
           generate_release_notes: true
