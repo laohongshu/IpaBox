@@ -92,9 +92,9 @@ jobs:
           echo "f0f6d39d42be77f3ad2eda752f461b6ad981ba82f1b0ff3d57341e6a3ff66462  $apk" | sha256sum --check
           # The release also contains app-owned assets and generated ART profiles.
           zip -qd "$apk" assets/dev-console.html 'assets/dexopt/*' assets/tools/ipabox-dev assets/daemon/ipabox-daemon
-          # Pushes (main and v* tags) publish to Releases, so build a release
-          # APK; PRs and manual dispatches only need a debug build for checks.
-          if [ "${{ github.event_name }}" = "push" ]; then
+          # Pushes (main and v* tags) and dispatches publish to Releases, so
+          # build a release APK; PRs only need a debug build for checks.
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
             gradle :app:assembleRelease "-Pipabox.upstreamApk=$apk"
           else
             gradle :app:assembleDebug "-Pipabox.upstreamApk=$apk"
@@ -102,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ipabox-apk
-          path: ${{ github.event_name == 'push' && 'app/build/outputs/apk/release/*.apk' || 'app/build/outputs/apk/debug/*.apk' }}
+          path: ${{ github.event_name != 'pull_request' && 'app/build/outputs/apk/release/*.apk' || 'app/build/outputs/apk/debug/*.apk' }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
@@ -111,10 +111,11 @@ jobs:
 
   release:
     needs: native-and-check
-    # Every push publishes: v* tags get their own versioned Release, while
-    # main updates the single moving `latest` Release (same-named asset is
-    # replaced, so the latest build stays one click away).
-    if: github.event_name == 'push'
+    # Pushes and dispatches publish: v* tags get their own versioned
+    # Release, while main updates the single moving `latest` Release
+    # (same-named asset is replaced, so the latest build stays one click
+    # away). The daily sync workflow dispatches this after merging upstream.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -1,0 +1,46 @@
+name: Daily upstream sync
+
+on:
+  schedule:
+    # GitHub cron is UTC; 02:00 UTC == 10:00 Asia/Shanghai (UTC+8).
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Merge upstream/main into main
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/wkbin/IpaBox.git
+          git fetch upstream --prune
+          before="$(git rev-parse HEAD)"
+          if git merge-base --is-ancestor upstream/main main; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Already up to date with upstream/main."
+            exit 0
+          fi
+          if ! git merge --no-edit upstream/main; then
+            echo "Merge conflict with upstream/main; aborting without pushing." >&2
+            git merge --abort
+            exit 1
+          fi
+          git push origin main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "Merged upstream/main: $(git log --oneline -1)"
+      - name: Trigger build and release
+        if: steps.merge.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build.yml --ref main
