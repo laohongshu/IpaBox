@@ -147,6 +147,8 @@
     <string name="firmware_error">下载失败：%1$s</string>
     <string name="firmware_no_space">可用空间不足</string>
     <string name="firmware_downloaded">下载并校验完成。</string>
+    <string name="firmware_storage_permission">固件下载到 SD 卡的 /sdcard/ipabox 目录，请先允许 IpaBox 的全部文件访问权限。</string>
+    <string name="firmware_storage_permission_allow">允许全部文件访问</string>
     <string name="install_body">正在本机解包并构建运行环境，需要几分钟，期间可切出 App。</string>
     <string name="install_starting">正在启动准备…</string>
     <string name="install_system">正在解包系统文件</string>

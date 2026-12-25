@@ -147,6 +147,8 @@
     <string name="firmware_error">Download failed: %1$s</string>
     <string name="firmware_no_space">Not enough free storage</string>
     <string name="firmware_downloaded">Downloaded and verified.</string>
+    <string name="firmware_storage_permission">Firmware is downloaded to the SD card under /sdcard/ipabox. Allow all-files access for IpaBox first.</string>
+    <string name="firmware_storage_permission_allow">Allow all-files access</string>
     <string name="install_body">Unpacking and preparing the container runtime. You can leave the app during this step.</string>
     <string name="install_starting">Starting…</string>
     <string name="install_system">Unpacking system files</string>

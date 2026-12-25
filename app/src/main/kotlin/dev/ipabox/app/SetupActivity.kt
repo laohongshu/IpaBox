@@ -223,6 +223,7 @@ private data class FirmwareUiState(
     val storageOkLocal: Boolean,
     val freeBytes: Long,
     val metered: Boolean,
+    val allFilesAccess: Boolean,
 )
 
 private data class BackgroundUiState(
@@ -260,6 +261,7 @@ private fun snapshotFirmware(c: Context): FirmwareUiState {
         storageOkLocal = Setup.storageOkLocal(c),
         freeBytes = Setup.freeStorage(c),
         metered = cm?.isActiveNetworkMetered == true,
+        allFilesAccess = Setup.allFilesAccessGranted(c),
     )
 }
 
@@ -706,6 +708,24 @@ private fun SetupScreen(
                         ui = firmwareUi,
                         onPickLocalIpsw = { pickLocalIpswLauncher.launch(arrayOf("*/*")) },
                         onStartDownloadOrInstall = {
+                            // Firmware is stored on the SD card (/sdcard/ipabox);
+                            // on Android 11+ that needs all-files access first.
+                            if (!Setup.allFilesAccessGranted(context)) {
+                                try {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                            Uri.parse("package:${context.packageName}"),
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                } catch (_: RuntimeException) {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                                return@onStartDownloadOrInstall
+                            }
                             if (Build.VERSION.SDK_INT >= 33 &&
                                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                             ) {
@@ -1128,6 +1148,17 @@ private fun FirmwareStepContent(
         ),
         style = MaterialTheme.typography.bodyLarge,
     )
+
+    if (!ui.allFilesAccess) {
+        Text(
+            text = stringResource(R.string.firmware_storage_permission),
+            style = MaterialTheme.typography.bodyMedium,
+            color = IpaBoxThemeTokens.status.warning,
+        )
+        FilledTonalButton(onClick = onStartDownloadOrInstall) {
+            Text(stringResource(R.string.firmware_storage_permission_allow))
+        }
+    }
 
     if (ui.localRunning) {
         Text(text = stringResource(R.string.local_install), style = MaterialTheme.typography.bodyMedium)

@@ -6,6 +6,7 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.Environment;
 import android.os.PowerManager;
 import android.os.StatFs;
 import android.provider.Settings;
@@ -176,6 +177,16 @@ final class Setup {
 
     static long freeStorage(Context c) {
         return new StatFs(Kernel.home(c).getPath()).getAvailableBytes();
+    }
+
+    /** Free space on the SD card volume that holds the downloaded firmware. */
+    static long freeStorageFirmware(Context c) {
+        return new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes();
+    }
+
+    /** Writing to /sdcard/ipabox needs all-files access on Android 11+. */
+    static boolean allFilesAccessGranted(Context c) {
+        return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
     }
 
     static long storageNeededTotal(Context c) {

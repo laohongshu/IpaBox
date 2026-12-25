@@ -3,6 +3,7 @@
 package dev.ipabox.app;
 
 import android.content.Context;
+import android.os.Environment;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -71,8 +72,11 @@ final class FirmwareDownload {
         return ContainerDevice.current(c).downloadTotal();
     }
 
+    /** Firmware lives on the SD card under {@code /sdcard/ipabox[/pad]/firmware}. */
     static File dir(Context c) {
-        return new File(Kernel.home(c), "firmware");
+        File base = new File(Environment.getExternalStorageDirectory(), "ipabox");
+        if (ContainerDevice.current(c).isPad()) base = new File(base, "pad");
+        return new File(base, "firmware");
     }
 
     static File file(Context c, String member) {
@@ -353,7 +357,7 @@ final class FirmwareDownload {
             part.delete();
             list.delete();
         }
-        long free = Setup.freeStorage(context);
+        long free = Setup.freeStorageFirmware(context);
         if (!new File(Kernel.home(context), "setup-ignore-space").exists() && free < size - have + (256L << 20))
             throw new Failed("not enough free storage", true);
         if (have < size) {
