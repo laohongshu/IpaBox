@@ -3,9 +3,13 @@ name: Build and Check
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   daemon:
@@ -75,15 +79,45 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.8.1'
-      - name: Assemble debug APK with pinned runtime assets
+      - name: Assemble APK with pinned runtime assets
         run: |
           apk="$PWD/build/ci/runtime.apk"
           curl --fail --location --retry 3 -o "$apk" https://github.com/wkbin/IpaBox/releases/download/v0.14.0/IpaBox-v0.14.0-release.apk
           echo "f0f6d39d42be77f3ad2eda752f461b6ad981ba82f1b0ff3d57341e6a3ff66462  $apk" | sha256sum --check
           # The release also contains app-owned assets and generated ART profiles.
           zip -qd "$apk" assets/dev-console.html 'assets/dexopt/*' assets/tools/ipabox-dev assets/daemon/ipabox-daemon
-          gradle :app:assembleDebug "-Pipabox.upstreamApk=$apk"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            gradle :app:assembleRelease "-Pipabox.upstreamApk=$apk"
+          else
+            gradle :app:assembleDebug "-Pipabox.upstreamApk=$apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipabox-apk
+          path: ${{ github.ref_type == 'tag' && 'app/build/outputs/apk/release/*.apk' || 'app/build/outputs/apk/debug/*.apk' }}
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: ipabox-native-arm64
           path: build/native/*.so
+
+  release:
+    needs: native-and-check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipabox-apk
+          path: release-assets
+      - name: Rename APK for this release
+        run: |
+          mv release-assets/*.apk "release-assets/IpaBox-${{ github.ref_name }}-release.apk"
+          ls -lh release-assets
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true
