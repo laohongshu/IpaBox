@@ -440,7 +440,10 @@ private fun SetupScreen(
         SetupActivity.Step.WELCOME -> true
         SetupActivity.Step.DEVICE -> deviceChecksOk
         SetupActivity.Step.GPU -> gpuResult != null
-        SetupActivity.Step.BACKGROUND -> backgroundUi.phantom != Setup.Phantom.ON
+        // Advisory only: an unlifted phantom-process limit no longer blocks
+        // proceeding. The step still warns and offers the ADB fix; if the
+        // limit later kills a daemon, FIRST_BOOT reports it as a phantom kill.
+        SetupActivity.Step.BACKGROUND -> true
         SetupActivity.Step.FIRMWARE -> firmwareUi.hasFirmware
         SetupActivity.Step.FIRST_BOOT -> firmwareUi.hasFirmware &&
             firstBootInitState != FirstBootInitState.RUNNING &&
