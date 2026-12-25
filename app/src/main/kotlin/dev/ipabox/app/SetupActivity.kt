@@ -395,14 +395,19 @@ private fun SetupScreen(
                 onFinishSetup()
                 break
             }
-            if (elapsedSec >= 5 && !running) {
+            // Give the kernel/GPU host time to come up before declaring a
+            // phantom kill; a healthy-but-slow boot used to fail here.
+            if (elapsedSec >= 20 && !running) {
                 firstBootPhantomKilled = withContext(Dispatchers.IO) {
                     Kernel.awaitPhantomKill(bootGen, 1500L)
                 }
                 firstBootInitState = FirstBootInitState.FAILED
                 break
             }
-            val timeoutSec = if (firstBootOnCpu) 300 else 180
+            // First boot (SpringBoard setup + home-ready marker) routinely
+            // takes several minutes; the old 180s GPU / 300s CPU caps made
+            // every retry time out on slower devices.
+            val timeoutSec = 600
             if (elapsedSec >= timeoutSec) {
                 firstBootInitState = FirstBootInitState.TIMEOUT
                 break
@@ -447,10 +452,10 @@ private fun SetupScreen(
         // limit later kills a daemon, FIRST_BOOT reports it as a phantom kill.
         SetupActivity.Step.BACKGROUND -> true
         SetupActivity.Step.FIRMWARE -> firmwareUi.hasFirmware
+        // On FAILED/TIMEOUT the user may still enter (the step keeps a
+        // retry and a skip action); only an in-flight boot blocks the button.
         SetupActivity.Step.FIRST_BOOT -> firmwareUi.hasFirmware &&
-            firstBootInitState != FirstBootInitState.RUNNING &&
-            firstBootInitState != FirstBootInitState.FAILED &&
-            firstBootInitState != FirstBootInitState.TIMEOUT
+            firstBootInitState != FirstBootInitState.RUNNING
     }
 
     val totalSteps = SetupActivity.Step.entries.size - 1
