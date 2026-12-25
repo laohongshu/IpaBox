@@ -83,6 +83,55 @@ final class FirmwareDownload {
         return new File(dir(c), member.substring(member.lastIndexOf('/') + 1));
     }
 
+    /**
+     * Reuse firmware already on the device instead of downloading again:
+     * complete members left in the pre-SD-card internal directory
+     * ({@code files[/pad]/firmware}), or a full .ipsw dropped into
+     * {@link #dir(Context)} whose required members are extracted locally.
+     * Returns {@link #downloaded(Context)} after adopting what was found.
+     */
+    static boolean adoptLocal(Context c) {
+        if (downloaded(c)) return true;
+        ContainerDevice d = ContainerDevice.current(c);
+        File legacy = new File(Kernel.home(c), "firmware");
+        dir(c).mkdirs();
+        for (int i = 0; i < d.members.length; i++) {
+            File dst = file(c, d.members[i]);
+            if (dst.isFile() && dst.length() == d.fileSizes[i]) continue;
+            File src = new File(legacy, d.members[i].substring(d.members[i].lastIndexOf('/') + 1));
+            if (src.isFile() && src.length() == d.fileSizes[i]) {
+                try (InputStream in = new FileInputStream(src);
+                     OutputStream out = new FileOutputStream(dst)) {
+                    in.transferTo(out);
+                } catch (IOException e) {
+                    Log.w(TAG, "cannot adopt legacy firmware " + src, e);
+                }
+            }
+        }
+        if (downloaded(c)) return true;
+        String base = d.ipswUrl.substring(d.ipswUrl.lastIndexOf('/') + 1);
+        File local = new File(dir(c), base);
+        if (local.isFile() && local.length() == d.ipswSize) {
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(local)) {
+                for (int i = 0; i < d.members.length; i++) {
+                    File dst = file(c, d.members[i]);
+                    if (dst.isFile() && dst.length() == d.fileSizes[i]) continue;
+                    java.util.zip.ZipEntry e = zip.getEntry(d.members[i]);
+                    if (e == null) throw new IOException("local IPSW lacks " + d.members[i]);
+                    try (InputStream in = zip.getInputStream(e);
+                         OutputStream out = new FileOutputStream(dst)) {
+                        in.transferTo(out);
+                    }
+                    if (dst.length() != d.fileSizes[i])
+                        throw new IOException("local IPSW member size mismatch: " + d.members[i]);
+                }
+            } catch (IOException e) {
+                Log.w(TAG, "cannot extract members from local IPSW " + local, e);
+            }
+        }
+        return downloaded(c);
+    }
+
     private static File part(Context c, String member) {
         return new File(file(c, member).getPath() + ".part");
     }

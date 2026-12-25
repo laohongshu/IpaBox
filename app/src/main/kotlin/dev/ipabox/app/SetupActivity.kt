@@ -236,7 +236,11 @@ private fun snapshotFirmware(c: Context): FirmwareUiState {
     val cm = c.getSystemService(ConnectivityManager::class.java)
     val dl = FirmwareDownload.status
     val inst = FirmwareInstall.status
-    val downloaded = FirmwareDownload.downloaded(c)
+    // Check the local path first: adopt complete members already on the
+    // device (legacy internal dir or a local .ipsw) so an existing
+    // download is shown as downloaded instead of being fetched again.
+    val downloaded = if (DownloadService.running()) FirmwareDownload.downloaded(c)
+        else FirmwareDownload.adoptLocal(c)
     val running = DownloadService.running()
     val have = if (running) dl.done else FirmwareDownload.have(c)
     return FirmwareUiState(

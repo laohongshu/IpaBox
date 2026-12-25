@@ -80,6 +80,10 @@ public final class DownloadService extends Service {
                     installing = new FirmwareInstall(this, local);
                     if (!cancelled && !Kernel.hasFirmware(this)) installing.run();
                 } else {
+                    // Check the local path first: reuse complete members
+                    // already on the device (legacy dir or a local .ipsw)
+                    // instead of downloading them again.
+                    FirmwareDownload.adoptLocal(this);
                     if (!FirmwareDownload.downloaded(this)) d.run();
                     else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
                     if (FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
