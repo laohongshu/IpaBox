@@ -724,9 +724,7 @@ private fun SetupScreen(
                                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                     )
                                 }
-                                return@onStartDownloadOrInstall
-                            }
-                            if (Build.VERSION.SDK_INT >= 33 &&
+                            } else if (Build.VERSION.SDK_INT >= 33 &&
                                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                             ) {
                                 notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
