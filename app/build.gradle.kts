@@ -9,6 +9,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+providers.gradleProperty("ipabox.buildDir").orNull?.takeIf { it.isNotBlank() }?.let {
+    layout.buildDirectory.set(rootProject.file(it))
+}
+
 val stagedRuntimeDir = layout.buildDirectory.asFile.get().resolve("staged-runtime")
 
 val keystoreProps = Properties()
@@ -36,8 +40,8 @@ android {
         applicationId = "dev.ipabox.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 63
-        versionName = "0.32.0"
+        versionCode = 64
+        versionName = "0.33.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -86,6 +90,10 @@ android {
         }
     }
 
+    androidResources {
+        noCompress += "bin"
+    }
+
     sourceSets.getByName("main") {
         jniLibs.directories.add(stagedRuntimeDir.resolve("jniLibs").absolutePath)
         assets.directories.add(stagedRuntimeDir.resolve("assets").absolutePath)
@@ -93,7 +101,7 @@ android {
 }
 
 val upstreamApkProp = providers.gradleProperty("ipabox.upstreamApk")
-    .orElse(rootProject.layout.projectDirectory.file("build/upstream/iDroid-6e72b03a.apk").asFile.absolutePath)
+    .orElse(rootProject.layout.projectDirectory.file("build/upstream/iDroid-873056e7.apk").asFile.absolutePath)
 val customNativeDirProp = providers.gradleProperty("ipabox.customNativeDir")
     .orElse(rootProject.layout.projectDirectory.dir("build/custom-native").asFile.absolutePath)
 val customGpuBundleDirProp = providers.gradleProperty("ipabox.customGpuBundleDir")
@@ -106,6 +114,8 @@ val ipaboxNativeDirProp = providers.gradleProperty("ipabox.nativeDir")
     .orElse(rootProject.layout.projectDirectory.dir("build/native").asFile.absolutePath)
 val daemonBinProp = providers.gradleProperty("ipabox.daemonBin")
     .orElse(rootProject.layout.projectDirectory.file("build/guest/ipabox-daemon").asFile.absolutePath)
+val boardAppDirProp = providers.gradleProperty("ipabox.boardAppDir")
+    .orElse(rootProject.layout.projectDirectory.dir("build/guest/IPABoard.app").asFile.absolutePath)
 val rootLicenseFile = rootProject.layout.projectDirectory.file("LICENSE")
 val cliToolFile = rootProject.layout.projectDirectory.file("tools/ipabox-dev")
 
@@ -129,6 +139,10 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
     inputs.dir(ipaboxNativeDirProp)
     // A local build may use the upstream daemon. Track additions and removals too.
     inputs.files(daemonBinProp)
+    inputs.files(boardAppDirProp.map { dir ->
+        val f = File(dir)
+        if (f.isDirectory) fileTree(f) else files()
+    })
     inputs.file(rootLicenseFile)
     inputs.file(cliToolFile)
     outputs.dir(stagedRuntimeDir)
@@ -275,6 +289,14 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
             daemonBin.copyTo(dst, overwrite = true)
         }
 
+        val boardAppDir = File(boardAppDirProp.get())
+        if (boardAppDir.isDirectory && File(boardAppDir, "ipa-board").isFile) {
+            val boardDst = File(assetsRoot, "board/IPABoard.app")
+            if (boardDst.exists()) boardDst.deleteRecursively()
+            boardDst.parentFile?.mkdirs()
+            boardAppDir.copyRecursively(boardDst, overwrite = true)
+        }
+
         val requiredFiles = listOf(
             File(jniArm64, "libikernel.so"),
             File(jniArm64, "libfwprep.so"),
@@ -295,6 +317,11 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
             File(assetsRoot, "audio/iDroidAudio.driver/iDroidAudio"),
             File(assetsRoot, "daemons/idroid-dns"),
             File(assetsRoot, "daemons/idroid-installd"),
+            File(assetsRoot, "daemons/ipa-register.dylib"),
+            File(assetsRoot, "daemons/ipabox-flutter.dylib"),
+            File(assetsRoot, "daemons/ipabox-back.dylib"),
+            File(assetsRoot, "board/IPABoard.app/ipa-board"),
+            File(assetsRoot, "board/IPABoard.app/Info.plist"),
             File(assetsRoot, "daemons/idroid-location"),
             File(assetsRoot, "LICENSE"),
             File(assetsRoot, "tools/ipabox-dev"),

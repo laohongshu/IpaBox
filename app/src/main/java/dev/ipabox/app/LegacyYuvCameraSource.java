@@ -5,6 +5,7 @@ package dev.ipabox.app;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.ImageFormat;
+import android.graphics.Rect;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
@@ -12,6 +13,7 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureFailure;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.hardware.display.DisplayManager;
 import android.media.Image;
@@ -20,6 +22,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.util.Range;
+import android.util.Rational;
 import android.util.Size;
 import android.view.Display;
 import android.view.Surface;
@@ -44,14 +48,19 @@ final class LegacyYuvCameraSource implements CameraFrameSource {
     private FrameSink sink;
 
     private CameraDevice camera;
+    private CameraCharacteristics cameraInfo;
     private CameraCaptureSession session;
     private ImageReader reader;
     private ImageReader stillReader;
     private Integer cameraRotation;
     private int copyRotation;
+    private int rotationDegrees;
     private int pendingPreviewShots;
     private Float zoomRatio;
     private boolean torchOn;
+    private final CameraMetering.Point meteringPoint = new CameraMetering.Point();
+    private int meteringBias;
+    private boolean scanning;
     private final TorchLink.CameraTorch torch = this::setCameraTorch;
 
     LegacyYuvCameraSource(Context appContext, Handler handler) {
@@ -67,6 +76,101 @@ final class LegacyYuvCameraSource implements CameraFrameSource {
     @Override
     public void updateTransform() {
         // Legacy path uses fixed CameraCharacteristics sensor orientation.
+    }
+
+    @Override
+    public void updateMetering(CameraMetering.Point point, int bias, boolean triggerScan) {
+        if (point != null) {
+            meteringPoint.command = point.command;
+            meteringPoint.cropWidth = point.cropWidth;
+            meteringPoint.cropHeight = point.cropHeight;
+        }
+        meteringBias = bias;
+        if (session == null || camera == null || reader == null || cameraInfo == null) return;
+        boolean clear = point != null && !point.hasPoint();
+        if (clear && scanning) {
+            handler.removeCallbacks(releaseFocus);
+            releaseFocus.run();
+            return;
+        }
+        try {
+            repeatPreview(triggerScan);
+        } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+            Log.w(TAG, "Cannot update metering", e);
+        }
+    }
+
+    private final Runnable releaseFocus = () -> {
+        if (session == null || camera == null || reader == null || cameraInfo == null) {
+            scanning = false;
+            return;
+        }
+        try {
+            try {
+                triggerFocus(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+            } finally {
+                scanning = false;
+                repeatPreview(false);
+            }
+        } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+            Log.w(TAG, "Cannot release focus", e);
+        }
+    };
+
+    private void triggerFocus(int action) throws CameraAccessException {
+        CaptureRequest.Builder builder = requestBuilder(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface());
+        builder.set(CaptureRequest.CONTROL_AF_TRIGGER, action);
+        session.capture(builder.build(), null, handler);
+    }
+
+    private void repeatPreview(boolean focus) throws CameraAccessException {
+        boolean scan = focus && supported(cameraInfo.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF))
+                && CameraMetering.hasMode(cameraInfo.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES),
+                        CaptureRequest.CONTROL_AF_MODE_AUTO);
+        if (scan) {
+            handler.removeCallbacks(releaseFocus);
+            scanning = true;
+            handler.postDelayed(releaseFocus, 3000);
+        }
+        CaptureRequest preview = request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface());
+        session.setRepeatingRequest(preview, null, handler);
+        if (scan) {
+            triggerFocus(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+            triggerFocus(CaptureRequest.CONTROL_AF_TRIGGER_START);
+        }
+    }
+
+    private static boolean supported(Integer count) {
+        return count != null && count > 0;
+    }
+
+    private void applyMetering(CaptureRequest.Builder builder) {
+        CameraCharacteristics info = cameraInfo;
+        if (info == null) return;
+        if (meteringBias != 0) {
+            Range<Integer> range = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+            Rational step = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
+            if (range != null && step != null && step.floatValue() > 0) {
+                builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
+                        range.clamp(Math.round((meteringBias - 96) / (6 * step.floatValue()))));
+            }
+        }
+        if (scanning) builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);
+        if (!meteringPoint.hasPoint() || reader == null) return;
+        Rect sensor = info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        if (sensor == null || sensor.isEmpty()) return;
+        boolean swap = copyRotation == 90 || copyRotation == 270;
+        CameraMetering box = new CameraMetering(sensor.width(), sensor.height(),
+                swap ? reader.getHeight() : reader.getWidth(), swap ? reader.getWidth() : reader.getHeight(),
+                meteringPoint.cropWidth, meteringPoint.cropHeight, rotationDegrees, meteringPoint.command);
+        MeteringRectangle[] regions = {new MeteringRectangle(sensor.left + box.left, sensor.top + box.top,
+                box.size, box.size, MeteringRectangle.METERING_WEIGHT_MAX)};
+        if (supported(info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE))) {
+            builder.set(CaptureRequest.CONTROL_AE_REGIONS, regions);
+        }
+        if (supported(info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF))) {
+            builder.set(CaptureRequest.CONTROL_AF_REGIONS, regions);
+        }
     }
 
     @Override
@@ -134,8 +238,10 @@ final class LegacyYuvCameraSource implements CameraFrameSource {
                             return;
                         }
                         camera = device;
+                        cameraInfo = info;
                         cameraRotation = rotation;
                         copyRotation = softwareRotation;
+                        rotationDegrees = degrees;
                         startPreview(opened, sizes, info, lockedPreview, lockedStill);
                     }
 
@@ -220,8 +326,11 @@ final class LegacyYuvCameraSource implements CameraFrameSource {
     }
 
     private void releaseCameraOnly() {
+        handler.removeCallbacks(releaseFocus);
+        scanning = false;
         torchOn = false;
         TorchLink.cameraClosed(torch);
+        cameraInfo = null;
         if (session != null) {
             try { session.close(); } catch (Exception ignored) { }
             session = null;
@@ -375,6 +484,10 @@ final class LegacyYuvCameraSource implements CameraFrameSource {
     }
 
     private CaptureRequest request(int template, Surface target) throws CameraAccessException {
+        return requestBuilder(template, target).build();
+    }
+
+    private CaptureRequest.Builder requestBuilder(int template, Surface target) throws CameraAccessException {
         CaptureRequest.Builder builder = camera.createCaptureRequest(template);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cameraRotation != null) {
             builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, cameraRotation);
@@ -383,8 +496,9 @@ final class LegacyYuvCameraSource implements CameraFrameSource {
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
         }
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+        applyMetering(builder);
         builder.addTarget(target);
-        return builder.build();
+        return builder;
     }
 
     static Size[] yuvSizes(CameraCharacteristics info) {

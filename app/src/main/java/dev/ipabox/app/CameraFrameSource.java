@@ -30,5 +30,7 @@ interface CameraFrameSource {
 
     void updateTransform();
 
+    default void updateMetering(CameraMetering.Point point, int bias, boolean triggerScan) {}
+
     void stop();
 }

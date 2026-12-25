@@ -34,6 +34,7 @@ CSSLOT_SIGNATURESLOT = 0x10000
 
 CS_ADHOC = 0x2
 CS_EXECSEG_MAIN_BINARY = 0x1
+MH_EXECUTE = 0x2
 PAGE_SHIFT = 14
 PAGE_SIZE = 1 << PAGE_SHIFT
 
@@ -82,15 +83,17 @@ def _wrap_blob(magic: int, payload: bytes) -> bytes:
 def build_superblob(
     code_bytes: bytes,
     ident: str,
-    xml_bytes: bytes,
-    der_blob: bytes,
+    xml_bytes: bytes | None,
+    der_blob: bytes | None,
     exec_seg_limit: int,
+    exec_seg_flags: int = CS_EXECSEG_MAIN_BINARY,
 ) -> bytes:
-    xml_blob = _wrap_blob(CSMAGIC_EMBEDDED_ENTITLEMENTS, xml_bytes)
+    xml_blob = _wrap_blob(CSMAGIC_EMBEDDED_ENTITLEMENTS, xml_bytes) if xml_bytes is not None else None
     req_blob = struct.pack(">III", CSMAGIC_REQUIREMENTS, 12, 0)
     cms_blob = struct.pack(">II", CSMAGIC_BLOBWRAPPER, 8)
 
-    n_special = 7
+    has_ents = xml_blob is not None and der_blob is not None
+    n_special = 7 if has_ents else 2
     code_limit = len(code_bytes)
     n_code = (code_limit + PAGE_SIZE - 1) // PAGE_SIZE
 
@@ -122,15 +125,17 @@ def build_superblob(
         0,   # codeLimit64
         0,   # execSegBase
         exec_seg_limit,
-        CS_EXECSEG_MAIN_BINARY,
+        exec_seg_flags,
     )
     assert len(cd_header) == cd_header_size
 
-    special_slots = {
-        7: hashlib.sha256(der_blob).digest(),
-        5: hashlib.sha256(xml_blob).digest(),
+    special_slots: dict[int, bytes] = {
         2: hashlib.sha256(req_blob).digest(),
     }
+    if has_ents and xml_blob is not None and der_blob is not None:
+        special_slots[5] = hashlib.sha256(xml_blob).digest()
+        special_slots[7] = hashlib.sha256(der_blob).digest()
+
     special_bytes = bytearray()
     for slot_idx in range(n_special, 0, -1):
         special_bytes.extend(special_slots.get(slot_idx, b"\x00" * 32))
@@ -145,10 +150,11 @@ def build_superblob(
     blobs = [
         (CSSLOT_CODEDIRECTORY, cd_blob),
         (CSSLOT_REQUIREMENTS, req_blob),
-        (CSSLOT_ENTITLEMENTS, xml_blob),
-        (CSSLOT_DER_ENTITLEMENTS, der_blob),
-        (CSSLOT_SIGNATURESLOT, cms_blob),
     ]
+    if has_ents and xml_blob is not None and der_blob is not None:
+        blobs.append((CSSLOT_ENTITLEMENTS, xml_blob))
+        blobs.append((CSSLOT_DER_ENTITLEMENTS, der_blob))
+    blobs.append((CSSLOT_SIGNATURESLOT, cms_blob))
     index_size = 12 + len(blobs) * 8
     total_size = index_size + sum(len(b) for _, b in blobs)
 
@@ -162,15 +168,19 @@ def build_superblob(
     return bytes(out)
 
 
-def sign_macho(binary_path: Path, entitlements_path: Path, ident: str | None = None) -> int:
+def sign_macho(binary_path: Path, entitlements_path: Path | None, ident: str | None = None) -> int:
     raw = bytearray(binary_path.read_bytes())
-    xml_bytes = entitlements_path.read_bytes()
-    ent_dict = plistlib.loads(xml_bytes)
-    der_blob = encode_der_entitlements(ent_dict)
+    xml_bytes: bytes | None = None
+    der_blob: bytes | None = None
+    if entitlements_path is not None:
+        xml_bytes = entitlements_path.read_bytes()
+        ent_dict = plistlib.loads(xml_bytes)
+        der_blob = encode_der_entitlements(ent_dict)
 
-    magic, _, _, _, ncmds, sizeofcmds, _, _ = struct.unpack_from("<IIIIIIII", raw, 0)
+    magic, _, _, filetype, ncmds, sizeofcmds, _, _ = struct.unpack_from("<IIIIIIII", raw, 0)
     if magic != MH_MAGIC_64:
         raise ValueError(f"Expected thin 64-bit Mach-O ({hex(MH_MAGIC_64)}), got {hex(magic)}")
+    exec_seg_flags = CS_EXECSEG_MAIN_BINARY if filetype == MH_EXECUTE else 0
 
     off = 32
     linkedit_cmd_off = None
@@ -200,7 +210,7 @@ def sign_macho(binary_path: Path, entitlements_path: Path, ident: str | None = N
         raise ValueError("Mach-O missing __LINKEDIT or LC_CODE_SIGNATURE (link with -adhoc_codesign)")
 
     ident_str = ident or binary_path.name
-    probe = build_superblob(bytes(raw[:codesig_dataoff]), ident_str, xml_bytes, der_blob, text_filesize)
+    probe = build_superblob(bytes(raw[:codesig_dataoff]), ident_str, xml_bytes, der_blob, text_filesize, exec_seg_flags)
     padded_sig_size = (len(probe) + 15) & ~15
     new_linkedit_filesize = (codesig_dataoff - linkedit_fileoff) + padded_sig_size
     new_linkedit_vmsize = (new_linkedit_filesize + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)
@@ -209,7 +219,7 @@ def sign_macho(binary_path: Path, entitlements_path: Path, ident: str | None = N
     struct.pack_into("<Q", raw, linkedit_cmd_off + 32, new_linkedit_vmsize)
     struct.pack_into("<Q", raw, linkedit_cmd_off + 48, new_linkedit_filesize)
 
-    superblob = build_superblob(bytes(raw[:codesig_dataoff]), ident_str, xml_bytes, der_blob, text_filesize)
+    superblob = build_superblob(bytes(raw[:codesig_dataoff]), ident_str, xml_bytes, der_blob, text_filesize, exec_seg_flags)
     assert len(superblob) <= padded_sig_size
     padded = superblob + b"\x00" * (padded_sig_size - len(superblob))
 
@@ -220,10 +230,11 @@ def sign_macho(binary_path: Path, entitlements_path: Path, ident: str | None = N
 
 def main() -> int:
     if len(sys.argv) < 3:
-        print(f"Usage: {sys.argv[0]} <macho-binary> <entitlements.plist> [identifier]", file=sys.stderr)
+        print(f"Usage: {sys.argv[0]} <macho-binary> <entitlements.plist|--none> [identifier]", file=sys.stderr)
         return 2
     binary_path = Path(sys.argv[1])
-    ent_path = Path(sys.argv[2])
+    ent_arg = sys.argv[2]
+    ent_path = None if ent_arg in ("-", "--none", "--no-entitlements") else Path(ent_arg)
     ident = sys.argv[3] if len(sys.argv) >= 4 else None
     total = sign_macho(binary_path, ent_path, ident)
     print(f"Signed {binary_path} ({total} bytes)")

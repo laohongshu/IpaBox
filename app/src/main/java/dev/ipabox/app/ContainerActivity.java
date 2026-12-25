@@ -454,6 +454,8 @@ public class ContainerActivity extends Activity {
     private PanelLink link;
     private MicLink mic;
     private HapticLink haptics;
+    private AskDialog askDialog;
+    private LazyStore.Badge lazyBadge;
     private static CameraLink sharedCamera;
     private TextView overlayCameraBtn;
     private android.hardware.display.DisplayManager displayManager;
@@ -774,6 +776,8 @@ public class ContainerActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 34) followBackGestures();
         else if (Build.VERSION.SDK_INT >= 33) takeBack();
 
+        askDialog = new AskDialog(this);
+        lazyBadge = new LazyStore.Badge(this);
         appContextRef = getApplicationContext();
         syncSessionsFromAppTasks(this);
         handleIntent(getIntent());
@@ -926,8 +930,13 @@ public class ContainerActivity extends Activity {
         runOnUiThread(() -> {
             if (sessionGen == myGen && activityStarted) startLaunchPolling(target);
         });
+        LazyStore.prefetchWebIfNeeded(app, target);
         new Thread(() -> {
             if (sessionGen != myGen || !activityStarted) return;
+            if (FastAppMode.isBoardBootActive(app)) {
+                FastAppMode.requestOpenOrSwitch(app, target);
+                return;
+            }
             ContainerBridge.clearLastLaunchResult(app);
             ContainerBridge.clearForegroundState(app);
             ContainerBridge.requestLaunch(app, target);
@@ -1086,10 +1095,25 @@ public class ContainerActivity extends Activity {
         }
     }
 
-    private void backWithoutGesture() {
+    private void leaveContainerOnBack() {
         unpinIfPinned();
         // Leave the warm container running in background and keep this iOS app as its own Recents card.
         moveTaskToBack(true);
+    }
+
+    private void backWithoutGesture() {
+        if (ContainerSettings.isBackBridgeEnabled(this) && panel != null && panel.showsIos()) {
+            AppBack.ask(this, ans -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (ans == AppBack.SWIPE) {
+                    if (panel != null) panel.syntheticBackSwipe();
+                } else if (ans == AppBack.NONE) {
+                    leaveContainerOnBack();
+                }
+            });
+            return;
+        }
+        leaveContainerOnBack();
     }
 
     @android.annotation.TargetApi(34)
@@ -1107,6 +1131,10 @@ public class ContainerActivity extends Activity {
 
                     @Override
                     public void onBackStarted(BackEvent e) {
+                        if (ContainerSettings.isBackBridgeEnabled(ContainerActivity.this)) {
+                            following = false;
+                            return;
+                        }
                         int swipeEdge = e.getSwipeEdge();
                         boolean left = swipeEdge == BackEvent.EDGE_LEFT;
                         boolean rightForIos = swipeEdge == BackEvent.EDGE_RIGHT && rightEdgeForwardsToIos(ContainerActivity.this);
@@ -1327,6 +1355,8 @@ public class ContainerActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (askDialog != null) askDialog.start();
+        if (lazyBadge != null) lazyBadge.start();
         pinAttemptedThisResume = false;
         refreshPowerState();
         bluetooth.focus(hasWindowFocus() && !isInPictureInPictureMode());
@@ -1360,6 +1390,8 @@ public class ContainerActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (askDialog != null) askDialog.stop();
+        if (lazyBadge != null) lazyBadge.stop();
         fpsHandler.removeCallbacks(sampleDiag);
         if (mic != null) mic.focus(false);
         resumed = false;
@@ -1542,6 +1574,7 @@ public class ContainerActivity extends Activity {
         deferredPeripheralsTask = () -> ensurePeripheralsStarted(myGen);
         new Thread(() -> {
             if (sessionGen != myGen || !activityStarted) return;
+            FastAppMode.setPendingBootTarget(sessionBundleId);
             boolean first = Setup.firstBoot(app);
             BootStats previous = Kernel.stats;
             Kernel.State state = Kernel.boot(app);

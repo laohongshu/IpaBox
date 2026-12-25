@@ -14,11 +14,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CODESIGN_PY = ROOT / "scripts" / "codesign-macho.py"
+MACHO_EDIT_PY = ROOT / "scripts" / "macho-edit.py"
 
 spec = importlib.util.spec_from_file_location("codesign_macho", CODESIGN_PY)
 assert spec and spec.loader
 codesign_macho = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(codesign_macho)
+
+edit_spec = importlib.util.spec_from_file_location("macho_edit", MACHO_EDIT_PY)
+assert edit_spec and edit_spec.loader
+macho_edit = importlib.util.module_from_spec(edit_spec)
+edit_spec.loader.exec_module(macho_edit)
 
 
 def test_der_matches_known_good_prefix() -> None:
@@ -131,7 +137,7 @@ def test_built_daemon_if_present() -> None:
     assert code_limit == codesig_off
     assert n_special == 7
     ident = cd_bytes[ident_off:].split(b"\x00", 1)[0].decode()
-    assert ident == "ipabox-daemon"
+    assert ident in ("ipabox-daemon", "com.apple.ipabox-daemon"), f"Unexpected ident: {ident}"
 
     for idx in range(n_code):
         start = idx * 16384
@@ -171,11 +177,104 @@ def test_built_daemon_if_present() -> None:
         assert not forbidden, f"Unexpected stack block runtime deps: {forbidden}"
 
 
+def test_dylib_superblob_without_entitlements() -> None:
+    sb = codesign_macho.build_superblob(b"\xaa" * 20480, "test-dylib", None, None, 16384, exec_seg_flags=0)
+    smagic, slen, count = struct.unpack_from(">III", sb, 0)
+    assert smagic == 0xFADE0CC0
+    assert slen == len(sb)
+    assert count == 3
+    slots = {}
+    for i in range(count):
+        btype, boff = struct.unpack_from(">II", sb, 12 + i * 8)
+        bmagic, blen = struct.unpack_from(">II", sb, boff)
+        slots[btype] = (bmagic, sb[boff : boff + blen])
+    assert set(slots.keys()) == {0x0, 0x2, 0x10000}
+    cd_magic, cd = slots[0]
+    assert cd_magic == 0xFADE0C02
+    _, _, n_special, n_code, code_limit = struct.unpack_from(">IIIII", cd, 16)
+    assert n_special == 2
+    assert n_code == 2
+    assert code_limit == 20480
+    _, _, exec_flags = struct.unpack_from(">QQQ", cd, 64)
+    assert exec_flags == 0
+
+
+def test_custom_guest_optimizations_if_present() -> None:
+    custom_dir = ROOT / "build" / "custom-daemons"
+    reg_dylib = custom_dir / "ipa-register.dylib"
+    flt_dylib = custom_dir / "ipabox-flutter.dylib"
+    back_dylib = custom_dir / "ipabox-back.dylib"
+    installd = custom_dir / "idroid-installd"
+    board_bin = ROOT / "build" / "guest" / "IPABoard.app" / "ipa-board"
+    if not (reg_dylib.is_file() and flt_dylib.is_file() and back_dylib.is_file() and installd.is_file() and board_bin.is_file()):
+        print("skip custom guest optimization checks (not yet built)")
+        return
+
+    for dylib_path, expected_id in (
+        (reg_dylib, "ipa-register"),
+        (flt_dylib, "ipabox-flutter"),
+        (back_dylib, "ipabox-back"),
+    ):
+        raw = dylib_path.read_bytes()
+        magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, _, _ = struct.unpack_from("<8I", raw, 0)
+        assert (magic, cputype, cpusubtype, filetype) == (0xFEEDFACF, 0x0100000C, 0x80000002, 6)
+        off = 32
+        codesig_off = codesig_sz = None
+        for _ in range(ncmds):
+            cmd, cmdsize = struct.unpack_from("<II", raw, off)
+            if cmd == 0x1D:
+                codesig_off, codesig_sz = struct.unpack_from("<II", raw, off + 8)
+            off += cmdsize
+        assert off == 32 + sizeofcmds
+        assert codesig_off is not None and codesig_sz is not None
+        assert codesig_off + codesig_sz == len(raw)
+        cs = raw[codesig_off : codesig_off + codesig_sz]
+        _, _, count = struct.unpack_from(">III", cs, 0)
+        assert count == 3
+        _, cd_off = struct.unpack_from(">II", cs, 12)
+        _, cd_len = struct.unpack_from(">II", cs, cd_off)
+        cd = cs[cd_off : cd_off + cd_len]
+        hash_off, ident_off, n_special, n_code, code_limit = struct.unpack_from(">IIIII", cd, 16)
+        assert n_special == 2 and code_limit == codesig_off
+        ident = cd[ident_off:].split(b"\x00", 1)[0].decode()
+        assert ident == expected_id
+        for idx in range(n_code):
+            chunk = raw[idx * 16384 : min((idx + 1) * 16384, code_limit)]
+            assert cd[hash_off + idx * 32 : hash_off + (idx + 1) * 32] == hashlib.sha256(chunk).digest()
+
+    inst_raw = installd.read_bytes()
+    _, _, _, filetype, ncmds, _, _, _ = struct.unpack_from("<8I", inst_raw, 0)
+    assert filetype == 2
+    weak_libs = []
+    off = 32
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from("<II", inst_raw, off)
+        if cmd == 0x80000018:
+            weak_libs.append(inst_raw[off + 24 : off + cmdsize].split(b"\x00", 1)[0].decode())
+        off += cmdsize
+    assert "/usr/libexec/ipa-register.dylib" in weak_libs
+    ents = macho_edit.extract_xml_entitlements(inst_raw)
+    assert ents.get("com.apple.private.coreservices.can-register-install-results") is True
+    assert ents.get("com.apple.private.mobileinstall.allowedSPI") == [
+        "CopyContainerizedAppInfoForLaunchServices"
+    ]
+    assert ents.get("com.apple.lsapplicationworkspace.rebuildappdatabases") is True
+
+    board_raw = board_bin.read_bytes()
+    b_magic, b_cpu, _, b_ft, _, _, _, _ = struct.unpack_from("<8I", board_raw, 0)
+    assert (b_magic, b_cpu, b_ft) == (0xFEEDFACF, 0x0100000C, 2)
+    b_ents = macho_edit.extract_xml_entitlements(board_raw)
+    assert b_ents.get("com.apple.assertiond.system-shell") is True
+    assert b_ents.get("com.apple.frontboard.launchapplications") is True
+
+
 def main() -> int:
     test_der_matches_known_good_prefix()
     test_der_string_array_entitlement()
     test_der_matches_upstream_apk_if_present()
+    test_dylib_superblob_without_entitlements()
     test_built_daemon_if_present()
+    test_custom_guest_optimizations_if_present()
     print("OK: codesign_macho checks passed")
     return 0
 

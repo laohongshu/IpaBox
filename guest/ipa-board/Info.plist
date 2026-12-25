@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ipa-board's bundle (/System/Library/CoreServices/IPABoard.app). It carries SpringBoard's
+     bundle ID, which daemons expect of the system app; IPABoard is the class ipa-board makes
+     at start, as principal class and as the factory of its initialization context. No
+     FBDisplayManagerTransformer: FrontBoard then uses the display as it is. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>ipa-board</string>
+  <key>CFBundleIdentifier</key><string>com.apple.springboard</string>
+  <key>CFBundleName</key><string>IPABoard</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+  <key>NSPrincipalClass</key><string>IPABoard</string>
+  <key>UIApplicationInitializationContextFactoryClass</key><string>IPABoard</string>
+  <key>UIApplicationShowsViewsWhileLocked</key><true/>
+  <key>UIApplicationSystemWindowsSecureKey</key><true/>
+  <!-- FrontBoard's services on the system app port; the app's scene is in workspace
+       dev.ipa.board (ipa-board.c). -->
+  <key>BSServiceDomains</key>
+  <dict>
+    <key>com.apple.frontboard</key>
+    <dict>
+      <key>MachName</key><string>com.apple.frontboard.systemappservices</string>
+      <key>Services</key>
+      <dict>
+        <key>com.apple.frontboard.system-service</key><dict/>
+        <key>com.apple.frontboard.layout-monitor</key><dict/>
+        <key>com.apple.frontboard.orientation-observer</key><dict/>
+        <key>com.apple.idletimer-service</key><dict/>
+        <key>com.apple.frontboard.workspace-service</key>
+        <dict>
+          <key>Options</key>
+          <dict>
+            <key>DefaultWorkspace</key><string>dev.ipa.board</string>
+            <key>InjectEndpoint</key><true/>
+            <key>RegisterWorkspaces</key><array><string>dev.ipa.board</string></array>
+          </dict>
+        </dict>
+      </dict>
+    </dict>
+  </dict>
+</dict>
+</plist>

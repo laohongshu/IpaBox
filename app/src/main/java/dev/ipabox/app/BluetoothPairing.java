@@ -277,10 +277,8 @@ final class BluetoothPairing extends BroadcastReceiver {
             stopCarInquiry();
             audio.input(0);
             handler.removeCallbacks(route);
-            if (!ContainerSettings.isBackgroundAudioEnabled(activity) && !BluetoothOutput.isCarPlayActive()) {
-                BluetoothOutput.stopLive();
-            }
         }
+        BluetoothOutput.focusLive(foreground);
         if (peer == null) return;
         if (!current() || (offered && !foreground)) stop();
         else if (foreground && pending == WAIT_FOCUS) prompt(false);

@@ -93,7 +93,20 @@ final class Setup {
     }
 
     static boolean firstBoot(Context c) {
-        return !new File(Kernel.home(c), "root/private/var/mobile/Library/SpringBoard/IconState.plist").exists();
+        File home = Kernel.home(c);
+        if (new File(home, "first-boot-done").exists()) return false;
+        if (new File(home, "root/private/var/mobile/Library/SpringBoard/IconState.plist").exists()) return false;
+        if ((FastAppMode.isConfigured(c) || LazyStore.isStreamedRoot(c)) && HomeReady.isReady(c)) {
+            markFirstBootDone(c);
+            return false;
+        }
+        return true;
+    }
+
+    static void markFirstBootDone(Context c) {
+        try {
+            new File(Kernel.home(c), "first-boot-done").createNewFile();
+        } catch (IOException ignored) { }
     }
 
     static final class CpuCheck {
@@ -209,6 +222,10 @@ final class Setup {
 
     static boolean storageOkLocal(Context c) {
         return storageOk(c, storageNeededLocal(c));
+    }
+
+    static boolean storageOkStreamed(Context c) {
+        return StreamedFirmwareService.isAvailable(c) && StreamedFirmwareService.isStorageOk(c);
     }
 
     private static boolean storageOk(Context c, long needed) {

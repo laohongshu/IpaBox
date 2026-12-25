@@ -49,6 +49,7 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
     private final FileDescriptor fd;
     private final int generation;
     private volatile boolean stopped;
+    private volatile boolean blurred; // the panel has lost its focus since this link opened
     private AudioTrack track;
     private long nextRouteCheckAtMs;
     private AudioFocusRequest focusRequest;
@@ -288,6 +289,25 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
         } catch (RuntimeException ignored) { }
     }
 
+    // Android's own Wi-Fi prompt takes the panel's focus. A car can turn off
+    // its access point as soon as this link closes, so keep the link for as
+    // long as the approved request lasts, and no longer than that even if the
+    // focus is back first. A speaker keeps running only when background audio is on.
+    private boolean allowed() {
+        if (car != null) return !blurred || car.joining();
+        return !blurred || ContainerSettings.isBackgroundAudioEnabled(context);
+    }
+
+    /** Main thread. False if the link has to close with the focus. */
+    boolean focus(boolean foreground) {
+        if (!foreground) blurred = true;
+        return allowed();
+    }
+
+    static synchronized void focusLive(boolean foreground) {
+        if (live != null && !live.focus(foreground)) stopLive();
+    }
+
     @Override public void run() {
         if (car == null) raiseAudioPriority();
         BluetoothSink sink = car == null ? new BluetoothSink(this) : new BluetoothSink(this, car, false);
@@ -303,6 +323,7 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
             while (!stopped && generation == Kernel.generation()) {
                 long now = SystemClock.elapsedRealtime();
                 if (now >= checkAt) {
+                    if (!allowed()) break;
                     if (car != null) {
                         if (!Kernel.carPlayBluetooth() || !BluetoothLink.permitted(context) || car.keySize() < 0) break;
                     } else if (keySize(context, device) == 0) break;

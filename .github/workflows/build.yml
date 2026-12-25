@@ -92,6 +92,7 @@ jobs:
           echo "f0f6d39d42be77f3ad2eda752f461b6ad981ba82f1b0ff3d57341e6a3ff66462  $apk" | sha256sum --check
           # The release also contains app-owned assets and generated ART profiles.
           zip -qd "$apk" assets/dev-console.html 'assets/dexopt/*' assets/tools/ipabox-dev assets/daemon/ipabox-daemon
+          ANDROID_NDK="$ANDROID_HOME/ndk/29.0.14206865" UPSTREAM_APK="$apk" bash scripts/build-guest-opt.sh
           # Pushes (main and v* tags) and dispatches publish to Releases, so
           # build a release APK; PRs only need a debug build for checks.
           if [ "${{ github.event_name }}" != "pull_request" ]; then

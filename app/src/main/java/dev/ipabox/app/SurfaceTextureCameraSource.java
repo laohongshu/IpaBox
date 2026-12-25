@@ -4,6 +4,7 @@ package dev.ipabox.app;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -11,6 +12,7 @@ import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
@@ -18,6 +20,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.util.Log;
 import android.util.Range;
+import android.util.Rational;
 import android.util.Size;
 import android.view.Surface;
 
@@ -52,11 +55,15 @@ final class SurfaceTextureCameraSource implements CameraFrameSource {
     private int srcW;
     private int srcH;
     private int sensorOrientation;
+    private int rotationDegrees;
     private int extraRotation;
     private int mirrorMode;
     private int scaleMode;
     private int pendingShots;
     private boolean torchOn;
+    private final CameraMetering.Point meteringPoint = new CameraMetering.Point();
+    private int meteringBias;
+    private boolean scanning;
     private final TorchLink.CameraTorch torch = this::setCameraTorch;
     private CameraCharacteristics activeCharacteristics;
     private boolean loggedFirstFrame;
@@ -77,6 +84,108 @@ final class SurfaceTextureCameraSource implements CameraFrameSource {
         extraRotation = VirtualCameraConfig.getExtraRotation(appContext);
         mirrorMode = VirtualCameraConfig.getMirror(appContext);
         scaleMode = VirtualCameraConfig.getScaleMode(appContext);
+    }
+
+    @Override
+    public void updateMetering(CameraMetering.Point point, int bias, boolean triggerScan) {
+        if (point != null) {
+            meteringPoint.command = point.command;
+            meteringPoint.cropWidth = point.cropWidth;
+            meteringPoint.cropHeight = point.cropHeight;
+        }
+        meteringBias = bias;
+        if (session == null || camera == null || surface == null || activeCharacteristics == null) return;
+        boolean clear = point != null && !point.hasPoint();
+        if (clear && scanning) {
+            handler.removeCallbacks(releaseFocus);
+            releaseFocus.run();
+            return;
+        }
+        try {
+            repeatPreview(triggerScan);
+        } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+            Log.w(TAG, "Cannot update metering", e);
+        }
+    }
+
+    private final Runnable releaseFocus = () -> {
+        if (session == null || camera == null || surface == null || activeCharacteristics == null) {
+            scanning = false;
+            return;
+        }
+        try {
+            try {
+                triggerFocus(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+            } finally {
+                scanning = false;
+                repeatPreview(false);
+            }
+        } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
+            Log.w(TAG, "Cannot release focus", e);
+        }
+    };
+
+    private CaptureRequest.Builder requestBuilder() throws CameraAccessException {
+        CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+        builder.addTarget(surface);
+        applyCaptureDefaults(builder, activeCharacteristics, zoomRatio);
+        if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+        applyMetering(builder);
+        return builder;
+    }
+
+    private void triggerFocus(int action) throws CameraAccessException {
+        CaptureRequest.Builder builder = requestBuilder();
+        builder.set(CaptureRequest.CONTROL_AF_TRIGGER, action);
+        session.capture(builder.build(), null, handler);
+    }
+
+    private void repeatPreview(boolean focus) throws CameraAccessException {
+        boolean scan = focus && supported(activeCharacteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF))
+                && CameraMetering.hasMode(activeCharacteristics.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES),
+                        CaptureRequest.CONTROL_AF_MODE_AUTO);
+        if (scan) {
+            handler.removeCallbacks(releaseFocus);
+            scanning = true;
+            handler.postDelayed(releaseFocus, 3000);
+        }
+        session.setRepeatingRequest(requestBuilder().build(), null, handler);
+        if (scan) {
+            triggerFocus(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+            triggerFocus(CaptureRequest.CONTROL_AF_TRIGGER_START);
+        }
+    }
+
+    private static boolean supported(Integer count) {
+        return count != null && count > 0;
+    }
+
+    private void applyMetering(CaptureRequest.Builder builder) {
+        CameraCharacteristics info = activeCharacteristics;
+        if (info == null) return;
+        if (meteringBias != 0) {
+            Range<Integer> range = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+            Rational step = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
+            if (range != null && step != null && step.floatValue() > 0) {
+                builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
+                        range.clamp(Math.round((meteringBias - 96) / (6 * step.floatValue()))));
+            }
+        }
+        if (scanning) builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);
+        if (!meteringPoint.hasPoint()) return;
+        Rect sensor = info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        if (sensor == null || sensor.isEmpty()) return;
+        CameraMetering box = new CameraMetering(sensor.width(), sensor.height(),
+                VirtualCameraConfig.UNIFIED_WIDTH, VirtualCameraConfig.UNIFIED_HEIGHT,
+                meteringPoint.cropWidth, meteringPoint.cropHeight, rotationDegrees, meteringPoint.command);
+        MeteringRectangle[] regions = {new MeteringRectangle(sensor.left + box.left, sensor.top + box.top,
+                box.size, box.size, MeteringRectangle.METERING_WEIGHT_MAX)};
+        if (supported(info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE))) {
+            builder.set(CaptureRequest.CONTROL_AE_REGIONS, regions);
+        }
+        if (supported(info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF))) {
+            builder.set(CaptureRequest.CONTROL_AF_REGIONS, regions);
+        }
     }
 
     @Override
@@ -158,6 +267,7 @@ final class SurfaceTextureCameraSource implements CameraFrameSource {
             srcH = chosen.getHeight();
             Integer mount = info.get(CameraCharacteristics.SENSOR_ORIENTATION);
             sensorOrientation = mount != null ? mount : (front ? 270 : 90);
+            rotationDegrees = (sensorOrientation + 270) % 360;
 
             renderer = new GlNv12Renderer(VirtualCameraConfig.UNIFIED_WIDTH, VirtualCameraConfig.UNIFIED_HEIGHT);
             oesTexId = renderer.createOesTexture();
@@ -212,11 +322,7 @@ final class SurfaceTextureCameraSource implements CameraFrameSource {
 
     private void configureCaptureSession(int opened, CameraCharacteristics info) {
         try {
-            CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            builder.addTarget(surface);
-            applyCaptureDefaults(builder, info, zoomRatio);
-            if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
-            CaptureRequest previewReq = builder.build();
+            CaptureRequest previewReq = requestBuilder().build();
 
             CameraCaptureSession.StateCallback sessionCallback = new CameraCaptureSession.StateCallback() {
                 @Override
@@ -360,11 +466,7 @@ final class SurfaceTextureCameraSource implements CameraFrameSource {
             if (torchOn != on) {
                 torchOn = on;
                 try {
-                    CaptureRequest.Builder builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                    builder.addTarget(surface);
-                    applyCaptureDefaults(builder, activeCharacteristics, zoomRatio);
-                    if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
-                    session.setRepeatingRequest(builder.build(), null, handler);
+                    session.setRepeatingRequest(requestBuilder().build(), null, handler);
                 } catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) {
                     Log.w(TAG, "Cannot change camera torch", e);
                     releaseCameraOnly();
@@ -377,6 +479,8 @@ final class SurfaceTextureCameraSource implements CameraFrameSource {
     }
 
     private void releaseCameraOnly() {
+        handler.removeCallbacks(releaseFocus);
+        scanning = false;
         torchOn = false;
         TorchLink.cameraClosed(torch);
         activeCharacteristics = null;

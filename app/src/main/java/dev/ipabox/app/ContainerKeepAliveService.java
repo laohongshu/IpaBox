@@ -45,6 +45,8 @@ public final class ContainerKeepAliveService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService watchdogExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean checkingHealth = new AtomicBoolean(false);
+    private final IdleHelpers idleHelpers = new IdleHelpers();
+    private int healthTickCount;
     private volatile long startedAtMs;
     private volatile android.media.session.MediaSession.Token activeMediaToken;
     private BroadcastReceiver ringerMode;
@@ -67,7 +69,10 @@ public final class ContainerKeepAliveService extends Service {
                             && !Kernel.isHealthy(appCtx);
                     if (dead) {
                         Log.w("IpaBox", "Container runtime exited unexpectedly; cleaning up stale state and stopping keep-alive");
+                        idleHelpers.reset();
                         Kernel.shutdown(appCtx);
+                    } else if ((++healthTickCount & 1) == 0) {
+                        idleHelpers.sweepIfEnabled(appCtx);
                     }
                 } finally {
                     checkingHealth.set(false);

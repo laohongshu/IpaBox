@@ -13,6 +13,10 @@ keystore/
 keystore.properties
 local.properties
 .idea/
+.openidea/
+.vscode/
+.kotlin/
+gradle/gradle-daemon-jvm.properties
 *.iml
 .DS_Store
 Thumbs.db

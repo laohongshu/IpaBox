@@ -31,18 +31,20 @@ final class GuestFiles {
     @SuppressWarnings("deprecation")
     static String installStamp(Context c) {
         String lite = ContainerSettings.isLiteModeEnabled(c) ? "1" : "0";
+        String single = FastAppMode.isConfigured(c) ? "1" : "0";
+        String back = ContainerSettings.isBackBridgeEnabled(c) ? "1" : "0";
         String mic = MicLink.desired(c) ? "1" : "0";
         String sileo = ContainerSettings.isSileoEnabled(c) ? "1" : "0";
         String carplay = (ContainerDevice.current(c).isPhone()
                 && (CarPlay.enabled(c) || ContainerSettings.isCarPlayEnabled(c))) ? "1" : "0";
+        String extra = " lite=" + lite + " single=" + single + " back=" + back
+                + " mic=" + mic + " sileo=" + sileo + " carplay=" + carplay;
         try {
             android.content.pm.PackageInfo info = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
             long ver = android.os.Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
-            return info.lastUpdateTime + " " + ver + " " + android.os.Build.FINGERPRINT
-                    + " lite=" + lite + " mic=" + mic + " sileo=" + sileo + " carplay=" + carplay;
+            return info.lastUpdateTime + " " + ver + " " + android.os.Build.FINGERPRINT + extra;
         } catch (Exception e) {
-            return android.os.Build.FINGERPRINT + " lite=" + lite + " mic=" + mic
-                    + " sileo=" + sileo + " carplay=" + carplay;
+            return android.os.Build.FINGERPRINT + extra;
         }
     }
 
@@ -57,6 +59,11 @@ final class GuestFiles {
         }
         return new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver/iDroidAudio").isFile()
                 && new File(root, "usr/libexec/idroid-installd").isFile()
+                && new File(root, "usr/libexec/ipa-register.dylib").isFile()
+                && new File(root, "usr/libexec/ipabox-flutter.dylib").isFile()
+                && new File(root, "usr/libexec/ipabox-back.dylib").isFile()
+                && (!ContainerDevice.current(c).isPhone()
+                        || new File(root, "System/Library/CoreServices/IPABoard.app/ipa-board").isFile())
                 && (!ContainerBridge.hasDirectLaunchDaemon(c)
                         || new File(root, "usr/libexec/ipabox-daemon").isFile())
                 && new File(root, "usr/libexec/idroid-dns").isFile()
@@ -84,12 +91,15 @@ final class GuestFiles {
     }
 
     static void install(Context c, File root, boolean allowCamera, boolean enableSileo) {
+        LazyStore.start(c, root);
         timeZone(root);
+        FastAppMode.syncBackBridgeMarker(c, root);
         boolean cameraEnabled = allowCamera && ContainerSettings.isCameraEnabled(c);
         if (isUpToDate(c, root)) {
             if (cameraEnabled && !new File(root, "System/Library/MediaCapture/ISP.mediacapture").isFile()) {
                 camera(c, root);
             }
+            FastAppMode.syncBeforeFwprepJob(c, root, !allowCamera);
             prepareSileo(c, root, enableSileo);
             boolean jobsReady = daemonJobs(c, root, enableSileo && SileoBootstrap.isInstalled(root));
             if (!jobsReady && CarPlay.enabled(c)) {
@@ -101,6 +111,10 @@ final class GuestFiles {
         MicLink.prepare(c, Kernel.home(c));
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         installDaemons(c, root);
+        if (ContainerDevice.current(c).isPhone()) {
+            copy(c, "assets/board/IPABoard.app/", new File(root, "System/Library/CoreServices/IPABoard.app"));
+        }
+        FastAppMode.syncBeforeFwprepJob(c, root, !allowCamera);
         // The HEVC (screen mirroring) and ftvc (mirroring, CarPlay) encoders in H264H7.videoencoder.
         // The cache patch mirroring needs is the phone's (tools/fwprep/cache.go).
         int videoEncoders = ContainerDevice.current(c).isPhone()

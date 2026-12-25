@@ -157,6 +157,10 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
+            android:name=".StreamedFirmwareService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
             android:name=".DevBridgeService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

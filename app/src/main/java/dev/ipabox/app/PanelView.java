@@ -1407,6 +1407,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
+    void syntheticBackSwipe() {
+        if (!showsIos() || backHeld()) return;
+        float midY;
+        synchronized (lock) {
+            midY = (screen.top + screen.bottom) * 0.5f;
+        }
+        if (!backStart(0f, midY, false)) return;
+        backEnd(true);
+    }
+
     boolean showsIos() {
         if (!appRevealAllowed || link == null || !panelOn || waking) return false;
         synchronized (lock) {

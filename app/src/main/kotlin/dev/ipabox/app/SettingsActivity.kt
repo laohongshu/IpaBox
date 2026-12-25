@@ -180,6 +180,9 @@ class SettingsActivity : ComponentActivity() {
                 .append(", HwDec: ")
                 .append(if (ContainerSettings.isHwVideoDecodeEnabled(c)) "on" else "off")
                 .append(", LiteMode: ").append(if (ContainerSettings.isLiteModeEnabled(c)) "on" else "off")
+                .append(", SingleAppMode: ").append(if (ContainerSettings.isSingleAppModeEnabled(c)) "on" else "off")
+                .append(", BackBridge: ").append(if (ContainerSettings.isBackBridgeEnabled(c)) "on" else "off")
+                .append(", StreamedFw: ").append(if (LazyStore.isStreamedRoot(c)) "on" else "off")
                 .append(", Sileo: ").append(if (ContainerSettings.isSileoEnabled(c)) "on" else "off")
                 .append(", Tweaks: ").append(if (ContainerSettings.isTweaksEnabled(c)) "on" else "off")
                 .append(", CameraMode: ").append(VirtualCameraConfig.modeName(c))
@@ -274,6 +277,7 @@ internal fun SettingsScreen(
     var keepAlive by remember { mutableStateOf(ContainerSettings.isKeepAliveEnabled(context)) }
     var autoPrewarm by remember { mutableStateOf(ContainerSettings.isAutoPrewarmEnabled(context)) }
     var liteMode by remember { mutableStateOf(ContainerSettings.isLiteModeEnabled(context)) }
+    var backBridge by remember { mutableStateOf(ContainerSettings.isBackBridgeEnabled(context)) }
     var showSystemTools by remember { mutableStateOf(ContainerSettings.isShowSystemToolsEnabled(context)) }
     var storageStats by remember { mutableStateOf<AppRegistry.StorageStats?>(null) }
     var showDeleteSystemConfirm by remember { mutableStateOf(false) }
@@ -443,6 +447,8 @@ internal fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 devBridgeEnabled = ContainerSettings.isDevBridgeEnabled(context) || DevBridgeService.isRunning()
+                liteMode = ContainerSettings.isLiteModeEnabled(context)
+                backBridge = ContainerSettings.isBackBridgeEnabled(context)
                 devRunning = DevBridgeService.isRunning()
                 devEndpoint = DevBridgeService.bindSummary(context)
                 devError = DevBridgeService.lastError()
@@ -1438,6 +1444,20 @@ internal fun SettingsScreen(
                                     liteMode = on
                                     ContainerSettings.setLiteModeEnabled(context, on)
                                     markRestartNeeded()
+                                },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                            SettingsSwitchRow(
+                                title = stringResource(R.string.settings_back_bridge),
+                                detail = stringResource(R.string.settings_back_bridge_detail),
+                                checked = backBridge,
+                                onCheckedChange = { on ->
+                                    backBridge = on
+                                    ContainerSettings.setBackBridgeEnabled(context, on)
+                                    FastAppMode.syncBackBridgeMarker(
+                                        context,
+                                        java.io.File(Kernel.home(context), "root"),
+                                    )
                                 },
                             )
                         }

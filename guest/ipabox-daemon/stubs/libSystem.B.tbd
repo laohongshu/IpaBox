@@ -12,8 +12,10 @@ exports:
       - _chmod
       - _clock_gettime
       - _close
+      - _dispatch_after_f
       - _dispatch_async_f
       - _dispatch_get_global_queue
+      - __dispatch_main_q
       - _dispatch_queue_create
       - _dispatch_semaphore_create
       - _dispatch_semaphore_signal
@@ -23,19 +25,25 @@ exports:
       - _dlsym
       - ___error
       - _free
+      - _gettimeofday
       - _kill
       - _lseek
+      - _mach_msg
       - _malloc
       - _memcmp
       - _memcpy
       - _memset
       - _mkdir
       - _mkfifo
+      - _notify_post
       - _notify_register_dispatch
       - __NSConcreteGlobalBlock
+      - __NSConcreteStackBlock
       - __NSGetEnviron
       - _open
       - _posix_spawn
+      - _pthread_create
+      - _pthread_self
       - _read
       - _realloc
       - _rename

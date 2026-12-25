@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What ipa-board, iOS's system app in app mode, asks of FrontBoard, RunningBoard, backboardd,
+     the window server and Launch Services (whose database it rebuilds after an uninstall).
+     ikernel reads entitlements from the signature and verifies nothing, so an ad hoc
+     signature carries them. -->
+<plist version="1.0">
+<dict>
+  <key>platform-application</key><true/>
+  <key>com.apple.private.security.no-sandbox</key><true/>
+  <!-- The system app's role and its apps' lifetimes. -->
+  <key>com.apple.assertiond.system-shell</key><true/>
+  <key>com.apple.multitasking.systemappassertions</key><true/>
+  <key>com.apple.multitasking.termination</key><true/>
+  <key>com.apple.private.kernel.jetsam</key><true/>
+  <key>com.apple.runningboard.process-state</key><true/>
+  <key>com.apple.runningboard.request.identity</key><true/>
+  <key>com.apple.runningboard.terminateprocess</key><true/>
+  <key>com.apple.runningboard.hereditarygrantoriginator</key><true/>
+  <key>com.apple.runningboard.primitiveattribute</key><true/>
+  <key>com.apple.runningboard.underlyingassertion</key><true/>
+  <key>com.apple.runningboard.listallassertions</key><true/>
+  <key>com.apple.runningboard.UIKitKeyboardManagement</key><true/>
+  <!-- Launching the app and showing its scene. -->
+  <key>com.apple.frontboard.launchapplications</key><true/>
+  <key>com.apple.frontboard.shutdown</key><true/>
+  <key>com.apple.frontboardservices.display-layout-monitor</key><true/>
+  <key>com.apple.springboard.launchapplications</key><true/>
+  <key>com.apple.springboard.frontmostapplication</key><true/>
+  <key>com.apple.springboard.display-lookup</key><true/>
+  <key>com.apple.springboard.fetchDisplayConfigs</key><true/>
+  <key>com.apple.private.coreservices.canmaplsdatabase</key><true/>
+  <key>com.apple.lsapplicationworkspace.rebuildappdatabases</key><true/>
+  <key>com.apple.idle-timer-services</key><true/>
+  <!-- The window server: the system app's layers and secure mode. -->
+  <key>com.apple.QuartzCore.displayable-context</key><true/>
+  <key>com.apple.QuartzCore.display-state</key><true/>
+  <key>com.apple.QuartzCore.secure-mode</key><true/>
+  <key>com.apple.QuartzCore.system-layers</key><true/>
+  <key>com.apple.QuartzCore.cache-asynchronous</key><true/>
+  <!-- Touches: backboardd and the HID event system. -->
+  <key>com.apple.backboard.client</key><true/>
+  <key>com.apple.backboardd.launchapplications</key><true/>
+  <key>com.apple.backboardd.cancelsTouchesInHostedContent</key><true/>
+  <key>com.apple.backboardd.hostCanRequireTouchesFromHostedContent</key><true/>
+  <key>com.apple.backboardd.globalDeferringChainObserver</key><true/>
+  <key>com.apple.backboardd.touchDeliveryObservation</key><true/>
+  <key>com.apple.backboardd.transferTouches</key><true/>
+  <key>com.apple.backboardd.setDeviceOrientation</key><true/>
+  <key>com.apple.private.hid.client.event-dispatch</key><true/>
+  <key>com.apple.private.hid.client.service-protected</key><true/>
+  <key>com.apple.private.hid.manager.client</key><true/>
+</dict>
+</plist>

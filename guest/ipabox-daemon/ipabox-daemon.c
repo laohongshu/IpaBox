@@ -83,6 +83,8 @@ extern int posix_spawn(int* pid, const char* path, const void* file_actions, con
 extern int waitpid(int pid, int* stat_loc, int options);
 extern int kill(int pid, int sig);
 extern char*** _NSGetEnviron(void);
+extern uint32_t notify_post(const char* name);
+extern uint32_t notify_register_dispatch(const char* name, int* out_token, void* queue, void* handler);
 
 // libobjc declarations.
 extern void* objc_getClass(const char* name);
@@ -103,6 +105,8 @@ static const char kInboxWake[] = "/private/var/mobile/Media/iDroidInbox/.wake";
 static const char kPhotoInboxPath[] = "/private/var/mobile/Media/IpaBoxPhotoInbox";
 static const char kControlDir[] = "/private/var/mobile/Media/IpaBoxControl";
 static const char kControlWake[] = "/private/var/mobile/Media/IpaBoxControl/.wake";
+static const char kBackAskFifo[] = "/private/var/mobile/Media/IpaBoxControl/.back-ask";
+static const char kBackAnsFifo[] = "/private/var/mobile/Media/IpaBoxControl/.back-ans";
 static const char kLastLaunchPath[] = "/private/var/mobile/Media/IpaBoxControl/.last-launch";
 static const char kLastLaunchPart[] = "/private/var/mobile/Media/IpaBoxControl/.last-launch.part";
 static const char kForegroundPath[] = "/private/var/mobile/Media/IpaBoxControl/.foreground";
@@ -2174,6 +2178,89 @@ static void scan_control(void) {
   objc_autoreleasePoolPop(pool);
 }
 
+static void* g_back_sem = NULL;
+static volatile int g_back_waiting = 0;
+static volatile char g_back_answer = 'N';
+
+static void back_reader_work(void* ctx) {
+  (void)ctx;
+  int afd = open_wake_fifo(kBackAskFifo);
+  for (;;) {
+    char buf[16];
+    if (afd < 0) {
+      sleep(2);
+      afd = open_wake_fifo(kBackAskFifo);
+      continue;
+    }
+    long nr = read(afd, buf, sizeof buf);
+    if (nr <= 0) {
+      if (nr < 0 && *__error() == DARWIN_EINTR) continue;
+      close(afd);
+      sleep(1);
+      afd = open_wake_fifo(kBackAskFifo);
+      continue;
+    }
+    for (long i = 0; i < nr; ++i) {
+      if (buf[i] != 'B') continue;
+      while (dispatch_semaphore_wait(g_back_sem, DARWIN_DISPATCH_TIME_NOW) == 0) {
+      }
+      g_back_answer = 'N';
+      __sync_lock_test_and_set(&g_back_waiting, 1);
+      notify_post("dev.ipabox.back");
+      (void)dispatch_semaphore_wait(
+          g_back_sem, dispatch_time(DARWIN_DISPATCH_TIME_NOW, 1200000000LL));
+      __sync_lock_release(&g_back_waiting);
+      char ans = g_back_answer;
+      int wfd = open(kBackAnsFifo, DARWIN_O_WRONLY | DARWIN_O_NONBLOCK);
+      if (wfd >= 0) {
+        (void)write(wfd, &ans, 1);
+        close(wfd);
+      }
+    }
+  }
+}
+
+static void schedule_back_relay(void) {
+  g_back_sem = dispatch_semaphore_create(0);
+  if (!g_back_sem) return;
+  void* nq = dispatch_queue_create("dev.ipabox.back.notify", NULL);
+  if (!nq) return;
+
+  unlink(kBackAskFifo);
+  mkfifo(kBackAskFifo, 0666);
+  chmod(kBackAskFifo, 0666);
+  unlink(kBackAnsFifo);
+  mkfifo(kBackAnsFifo, 0666);
+  chmod(kBackAnsFifo, 0666);
+
+  int tok_done = 0, tok_swipe = 0, tok_none = 0;
+  notify_register_dispatch("dev.ipabox.back.done", &tok_done, nq, ^(int t) {
+    (void)t;
+    if (__sync_bool_compare_and_swap(&g_back_waiting, 1, 0)) {
+      g_back_answer = 'D';
+      dispatch_semaphore_signal(g_back_sem);
+    }
+  });
+  notify_register_dispatch("dev.ipabox.back.swipe", &tok_swipe, nq, ^(int t) {
+    (void)t;
+    if (__sync_bool_compare_and_swap(&g_back_waiting, 1, 0)) {
+      g_back_answer = 'S';
+      dispatch_semaphore_signal(g_back_sem);
+    }
+  });
+  notify_register_dispatch("dev.ipabox.back.none", &tok_none, nq, ^(int t) {
+    (void)t;
+    if (__sync_bool_compare_and_swap(&g_back_waiting, 1, 0)) {
+      g_back_answer = 'N';
+      dispatch_semaphore_signal(g_back_sem);
+    }
+  });
+
+  void* rq = dispatch_queue_create("dev.ipabox.back.reader", NULL);
+  if (!rq) return;
+  dispatch_async_f(rq, NULL, back_reader_work);
+}
+
 static void control_watcher_work(void* ctx) {
   (void)ctx;
   int cfd = open_wake_fifo(kControlWake);
@@ -2219,6 +2306,7 @@ int main(int argc, char** argv) {
   schedule_photo_inbox_scan();
   schedule_media_init();
   schedule_pending_uninstalls();
+  schedule_back_relay();
   control_watcher_work(NULL);
   objc_autoreleasePoolPop(pool);
   return 0;

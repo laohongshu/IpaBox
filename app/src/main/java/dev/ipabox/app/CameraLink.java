@@ -22,6 +22,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.Closeable;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,6 +49,8 @@ final class CameraLink implements Closeable {
         final LocalSocket socket;
         final boolean front;
         boolean asked; // UI thread only, once per guest connection
+        final CameraMetering.Point point = new CameraMetering.Point();
+        int bias;
         Size sentWirePreview;
         Size sentWireStill;
         Size lockedSourcePreview;
@@ -155,8 +158,18 @@ final class CameraLink implements Closeable {
             } else if (!requiresPermissionForConfiguredMode()) {
                 handler.post(() -> open(active));
             }
-            while (in.read() == 1) {
-                handler.post(() -> captureStill(active));
+            DataInputStream commands = new DataInputStream(in);
+            for (;;) {
+                int command = commands.read();
+                if (command == 1) handler.post(() -> captureStill(active));
+                else if (command >= 128) {
+                    int width = commands.readUnsignedShort(), height = commands.readUnsignedShort();
+                    handler.post(() -> meter(active, command, width, height));
+                } else if (command == CameraMetering.CLEAR_POINT || command >= 64) {
+                    handler.post(() -> meter(active, command, 0, 0));
+                } else {
+                    break;
+                }
             }
         } catch (IOException e) {
             if (!closed) Log.w(TAG, "Capture connection closed", e);
@@ -310,6 +323,9 @@ final class CameraLink implements Closeable {
                                 client.sentWireStill = new Size(wireStillW, wireStillH);
                                 client.lockedSourcePreview = new Size(sourcePreviewW, sourcePreviewH);
                                 client.lockedSourceStill = new Size(sourceStillW, sourceStillH);
+                                if (client.point.hasPoint() || client.bias != 0) {
+                                    startedSource.updateMetering(client.point, client.bias, client.point.hasPoint());
+                                }
                             } catch (IOException e) {
                                 disconnect(client.socket);
                             }
@@ -402,6 +418,19 @@ final class CameraLink implements Closeable {
     private void captureStill(Client client) {
         if (current != client || activeClient != client || activeSource == null) return;
         activeSource.requestStill();
+    }
+
+    private void meter(Client client, int command, int width, int height) {
+        if (current != client) return;
+        boolean clear = command == CameraMetering.CLEAR_POINT;
+        if (clear || command >= 128) {
+            if (!clear && (width == 0 || height == 0)) return;
+            client.point.update(command, width, height);
+        } else {
+            client.bias = command;
+        }
+        if (activeClient != client || activeSource == null) return;
+        activeSource.updateMetering(client.point, client.bias, command >= 128);
     }
 
     /** Camera handler only. The camera is gone or was not to be had: ask again shortly, and

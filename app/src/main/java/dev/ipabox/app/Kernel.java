@@ -226,6 +226,7 @@ final class Kernel {
             }
         }
         SafeModeNotice.forget(c);
+        AskDialog.forget(c);
         HomeReady.forget(c);
         OrientationLockSync.forget(c);
         ContainerBridge.clearAllPendingCommands(c);
@@ -330,6 +331,7 @@ final class Kernel {
         boolean tweaks = sileo && ContainerSettings.isTweaksEnabled(c);
         bootedInSafeMode = safe;
         bootedWithGpu = !gpu.isEmpty();
+        FastAppMode.recordBootState(!safe && FastAppMode.hasActiveConfigFile(root));
         writeBootMode(home, safe ? "safe" : (bootedWithGpu ? "gpu" : "cpu"));
         cmd.addAll(gpu);
         boolean cpuCompositor = gpu.isEmpty() || gpu.contains("backboardd");
@@ -623,6 +625,8 @@ final class Kernel {
         ContainerActivity.clearTrackedSessions();
         ExitReport.suppress();
         killAll();
+        LazyStore.stop();
+        FastAppMode.recordBootState(false);
         process = null;
         bootedWithGpu = false;
         bootedInSafeMode = false;
@@ -632,6 +636,7 @@ final class Kernel {
         shutdown();
         clearBootMode(home(c));
         SafeModeNotice.forget(c);
+        AskDialog.forget(c);
         HomeReady.forget(c);
         OrientationLockSync.forget(c);
         ContainerBridge.clearAllPendingCommands(c);
@@ -674,7 +679,12 @@ final class Kernel {
         File home = home(c), trash = trash(c);
         trash.mkdirs();
         boolean moved = true;
-        for (String name : new String[] {"root", "root.new", "firmware", "setup-by-script"}) {
+        for (String name : new String[] {
+                "root", "root.new", "firmware", "setup-by-script", "first-boot-done",
+                "store.source", "store.prefetch", "store.prefetch.done", "store.progress",
+                "store.log", "store-fetch.log", "store-names.log", "ios.index.gz",
+                "ios.ipsw", "net-install.total", "web.profile"
+        }) {
             File f = new File(home, name);
             if (!f.exists()) continue;
             File to = new File(trash, name + "-" + System.nanoTime());

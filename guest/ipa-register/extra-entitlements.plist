@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Incremental single-app registration via ICLWorkspace + LSApplicationWorkspace -->
+  <key>com.apple.private.mobileinstall.allowedSPI</key>
+  <array>
+    <string>CopyContainerizedAppInfoForLaunchServices</string>
+  </array>
+  <key>com.apple.private.coreservices.can-register-install-results</key>
+  <true/>
+</dict>
+</plist>

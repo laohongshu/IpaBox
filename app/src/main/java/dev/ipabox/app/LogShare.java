@@ -34,6 +34,7 @@ final class LogShare {
         "ikernel.log", "ikernel.log.prev", "gpu-host.log", "gpu-host.log.prev",
         "gpu-probe.log", "fwprep.log", "fwprep-job.log",
         "fwprep-registry.log", "fwprep-camera.log", "fwprep-locale.log",
+        "store.log", "store-fetch.log", "store-names.log",
     };
     private static final String[] SETTINGS = {"ikernel.args", "ikernel.run", "gpu-host.args", "gpu-driver"};
     private static final String[] CRASH_DIRS = {
@@ -54,6 +55,8 @@ final class LogShare {
             for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
             tail(out, "ipabox-daemon.log", new File(home, "root/private/var/mobile/Media/IpaBoxControl/.daemon.log"), CRASH_TAIL);
+            tail(out, "ipa-register.log", new File(home, "root/private/var/tmp/ipa-register.log"), 64 << 10);
+            tail(out, "ipa-board.log", new File(home, "root/private/var/tmp/ipa-board.log"), 128 << 10);
             tail(out, "last-launch.txt", new File(home, "root/private/var/mobile/Media/IpaBoxControl/.last-launch"), 4096);
             tail(out, "foreground.txt", new File(home, "root/private/var/mobile/Media/IpaBoxControl/.foreground"), 4096);
             logcat(out);

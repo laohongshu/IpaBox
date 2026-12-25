@@ -62,6 +62,7 @@ final class ContainerBridge {
     }
 
     static boolean requestUninstall(Context c, String bundleId) {
+        FastAppMode.clearTargetIfMatches(c, bundleId);
         clearUninstallResult(c);
         return sendCommand(c, "uninstall " + bundleId + "\n");
     }
@@ -116,6 +117,7 @@ final class ContainerBridge {
 
     static synchronized boolean queuePendingUninstall(Context c, String bundleId) {
         if (bundleId == null || bundleId.isEmpty()) return false;
+        FastAppMode.clearTargetIfMatches(c, bundleId);
         File dir = controlDir(c);
         if (!dir.isDirectory() && !dir.mkdirs()) return false;
         File pending = new File(dir, ".pending-uninstalls");

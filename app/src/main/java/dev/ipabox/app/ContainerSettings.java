@@ -73,6 +73,8 @@ public final class ContainerSettings {
     private static final String KEY_KEEP_ALIVE = "container_keep_alive";
     private static final String KEY_AUTO_PREWARM = "auto_prewarm";
     private static final String KEY_LITE_MODE = "container_lite_mode";
+    private static final String KEY_BACK_BRIDGE = "android_back_bridge";
+    private static final String KEY_SINGLE_APP_MODE = "fast_single_app_mode";
     private static final String KEY_FLOATING_BAR = "container_floating_bar";
     private static final String KEY_SHOW_SYSTEM_TOOLS = "show_system_tools";
     private static final String KEY_THEME_MODE = "theme_mode";
@@ -250,6 +252,10 @@ public final class ContainerSettings {
     static void setCutoutStyle(Context c, int style) {
         int valid = (style == CUTOUT_OFF || style == CUTOUT_NOTCH) ? style : CUTOUT_ISLAND;
         prefs(c).edit().putInt(KEY_CUTOUT_STYLE, valid).apply();
+        java.io.File root = new java.io.File(Kernel.home(c), "root");
+        if (new java.io.File(root, "private/var/idroid").isDirectory()) {
+            FastAppMode.syncSafeAreaConfig(c, root);
+        }
     }
 
     static boolean isDisableBackdropCompute(Context c) {
@@ -341,11 +347,27 @@ public final class ContainerSettings {
     }
 
     static boolean isLiteModeEnabled(Context c) {
-        return prefs(c).getBoolean(KEY_LITE_MODE, false);
+        SharedPreferences p = prefs(c);
+        return p.getBoolean(KEY_LITE_MODE, false) || p.getBoolean(KEY_SINGLE_APP_MODE, false);
     }
 
     static void setLiteModeEnabled(Context c, boolean enabled) {
-        prefs(c).edit().putBoolean(KEY_LITE_MODE, enabled).apply();
+        prefs(c).edit()
+                .putBoolean(KEY_LITE_MODE, enabled)
+                .remove(KEY_SINGLE_APP_MODE)
+                .apply();
+    }
+
+    static boolean isBackBridgeEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_BACK_BRIDGE, true);
+    }
+
+    static void setBackBridgeEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_BACK_BRIDGE, enabled).apply();
+    }
+
+    static boolean isSingleAppModeEnabled(Context c) {
+        return FastAppMode.isConfigured(c);
     }
 
     static boolean isFloatingBarEnabled(Context c) {

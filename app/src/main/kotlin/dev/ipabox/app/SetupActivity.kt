@@ -157,10 +157,10 @@ class SetupActivity : ComponentActivity() {
         val persisted = Setup.savedStep(this)?.let { parseStep(it) }?.name
         val name = Setup.resolveInitialStepName(
             fromBundle,
-            DownloadService.running() || DownloadService.localRunning(),
+            DownloadService.running() || DownloadService.localRunning() || StreamedFirmwareService.isRunning(),
             Kernel.hasFirmware(this),
             Setup.phantom(this),
-            FirmwareDownload.downloaded(this) || FirmwareDownload.have(this) > 0L,
+            FirmwareDownload.downloaded(this) || FirmwareDownload.have(this) > 0L || StreamedFirmwareService.hasPartial(this),
             persisted,
         )
         return parseStep(name) ?: Step.WELCOME
@@ -221,6 +221,13 @@ private data class FirmwareUiState(
     val instError: String?,
     val storageOk: Boolean,
     val storageOkLocal: Boolean,
+    val storageOkStreamed: Boolean,
+    val streamedAvailable: Boolean,
+    val streamedRunning: Boolean,
+    val streamedPartial: Boolean,
+    val streamedPermille: Int,
+    val streamedLine: String,
+    val streamedError: String?,
     val freeBytes: Long,
     val metered: Boolean,
     val allFilesAccess: Boolean,
@@ -263,6 +270,13 @@ private fun snapshotFirmware(c: Context): FirmwareUiState {
         instError = inst.error,
         storageOk = Setup.storageOk(c),
         storageOkLocal = Setup.storageOkLocal(c),
+        storageOkStreamed = Setup.storageOkStreamed(c),
+        streamedAvailable = StreamedFirmwareService.isAvailable(c),
+        streamedRunning = StreamedFirmwareService.isRunning(),
+        streamedPartial = StreamedFirmwareService.hasPartial(c),
+        streamedPermille = StreamedFirmwareService.permille(),
+        streamedLine = if (StreamedFirmwareService.isRunning()) StreamedFirmwareService.statusLine(c) else "",
+        streamedError = StreamedFirmwareService.lastError(),
         freeBytes = Setup.freeStorage(c),
         metered = cm?.isActiveNetworkMetered == true,
         allFilesAccess = Setup.allFilesAccessGranted(c),
@@ -443,7 +457,8 @@ private fun SetupScreen(
         if (step != SetupActivity.Step.DEVICE) true
         else {
             val cpu = Setup.checkCpu()
-            cpu.missingRequired == null && Setup.kernelOk(cpu.pauth) && Setup.storageOkLocal(context)
+            cpu.missingRequired == null && Setup.kernelOk(cpu.pauth) &&
+                (Setup.storageOkLocal(context) || Setup.storageOkStreamed(context))
         }
     }
 
@@ -901,21 +916,23 @@ private fun DeviceStepContent(onRetry: () -> Unit) {
 
     val storage = Setup.storageOk(context)
     val storageLocal = Setup.storageOkLocal(context)
+    val storageStreamed = Setup.storageOkStreamed(context)
     val free = Setup.bytes(Setup.freeStorage(context))
     val storageDetail = when {
         Kernel.hasFirmware(context) -> stringResource(R.string.device_storage_installed, free)
         storage -> stringResource(R.string.device_storage_ok, free)
         storageLocal -> stringResource(R.string.device_storage_local, free, Setup.bytes(Setup.storageNeededTotal(context)))
+        storageStreamed -> stringResource(R.string.device_storage_streamed_only, free)
         else -> stringResource(R.string.device_storage_low, free, Setup.bytes(Setup.storageNeededLocal(context)))
     }
     val storageTone = when {
         storage -> CheckTone.OK
-        storageLocal -> CheckTone.WARNING
+        storageLocal || storageStreamed -> CheckTone.WARNING
         else -> CheckTone.ERROR
     }
     StatusCheckRow(stringResource(R.string.device_storage), storageDetail, storageTone)
 
-    val allOk = missing == null && kernelOk && storageLocal
+    val allOk = missing == null && kernelOk && (storageLocal || storageStreamed)
     if (!allOk) {
         if (missing == null && kernelOk) {
             FilledTonalButton(onClick = onRetry) {
@@ -1179,6 +1196,70 @@ private fun FirmwareStepContent(
     val running = ui.running
     val downloaded = ui.downloaded
     val haveBytes = ui.haveBytes
+
+    if (ui.streamedAvailable && !running && !ui.installing && !downloaded) {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(14.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.streamed_fw_card_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.streamed_fw_card_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (ui.streamedRunning) {
+                    if (ui.streamedPermille < 0) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { (ui.streamedPermille / 1000f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text(
+                        text = ui.streamedLine,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(onClick = { StreamedFirmwareService.pause(context) }) {
+                        Text(stringResource(R.string.firmware_pause))
+                    }
+                } else {
+                    if (!ui.streamedError.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(R.string.firmware_error, ui.streamedError),
+                            color = IpaBoxThemeTokens.status.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (ui.storageOkStreamed) {
+                        FilledTonalButton(onClick = { StreamedFirmwareService.start(context) }) {
+                            Text(
+                                stringResource(
+                                    if (ui.streamedPartial) R.string.streamed_fw_resume
+                                    else R.string.streamed_fw_start,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (ui.streamedRunning) {
+        return
+    }
 
     if (!running && !downloaded && haveBytes == 0L && ui.storageOkLocal) {
         if (ui.instPhase == FirmwareInstall.Phase.FAILED) {
